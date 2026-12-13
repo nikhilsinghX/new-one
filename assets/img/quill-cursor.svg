@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48">
+  <defs>
+    <radialGradient id="nibGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fffdf2" stop-opacity="0.9"/>
+      <stop offset="32%" stop-color="#f8e3a6" stop-opacity="0.56"/>
+      <stop offset="68%" stop-color="#c9a45c" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="#c9a45c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="brassNib" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#8b6220"/>
+      <stop offset="35%" stop-color="#f8e3a6"/>
+      <stop offset="52%" stop-color="#fff6d4"/>
+      <stop offset="72%" stop-color="#c9a45c"/>
+      <stop offset="100%" stop-color="#6b4714"/>
+    </linearGradient>
+    <linearGradient id="featherVane" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="42%" stop-color="#f7f9fc"/>
+      <stop offset="78%" stop-color="#e8edf4"/>
+      <stop offset="100%" stop-color="#d6dee8"/>
+    </linearGradient>
+    <linearGradient id="rachisGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fff6dc"/>
+      <stop offset="48%" stop-color="#e2cda0"/>
+      <stop offset="100%" stop-color="#b49664"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(10 54) rotate(-135)">
+    <circle cx="0" cy="0" r="8.8" fill="url(#nibGlow)"/>
+    <path d="M0 0 L3.1 7.6 L1.65 13.6 L-1.65 13.6 L-3.1 7.6 Z" fill="url(#brassNib)" stroke="#4a2c0a" stroke-width="0.45" stroke-linejoin="round"/>
+    <path d="M0 0.9 L0 6.8" stroke="#3b2106" stroke-width="0.45" stroke-linecap="round"/>
+    <circle cx="0" cy="7.2" r="0.72" fill="#3b2106"/>
+    <rect x="-2.15" y="12.7" width="4.3" height="2.3" rx="0.75" fill="url(#brassNib)" stroke="#4a2c0a" stroke-width="0.4"/>
+    <path d="M-0.4 18.5 C-5.5 23.5 -9.5 31 -9.2 38.5 L-6.4 39.2 L-8.9 41.2 C-8.2 47.2 -5.2 53.5 -0.8 57.5 C3.4 53.5 7.4 47.4 8.6 40.8 L5.8 39.4 L8.8 37.6 C9.4 30.2 5.4 23 0.4 18.5 Z" fill="url(#featherVane)" stroke="#7a7672" stroke-width="0.5" stroke-linejoin="round"/>
+    <g stroke="#9aa3b0" stroke-width="0.4" stroke-opacity="0.55" stroke-linecap="round">
+      <path d="M-0.5 21 L-4.4 24.4 M-0.5 24 L-6.4 27.6 M-0.5 27.2 L-7.8 31 M-0.5 30.5 L-8.6 34.4 M-0.5 34 L-8.7 37.8"/>
+      <path d="M-0.5 40.5 L-8.2 44 M-0.5 44 L-6.8 47.4 M-0.5 47.6 L-5.1 51 M-0.5 51.2 L-3.1 54.4"/>
+      <path d="M0.5 21 L4.3 24.3 M0.5 24 L6.4 27.5 M0.5 27.2 L7.9 31 M0.5 30.5 L8.5 34.4 M0.5 34 L8.4 37.2"/>
+      <path d="M0.5 40.5 L7.8 43.8 M0.5 44 L6.5 47.3 M0.5 47.6 L4.9 50.8 M0.5 51.2 L3 54.2"/>
+    </g>
+    <path d="M0.4 18.5 C5.2 23.2 9 30.4 9 37.6" fill="none" stroke="#ffffff" stroke-width="0.6" stroke-opacity="0.85" stroke-linecap="round"/>
+    <path d="M-1.05 14.8 Q-0.3 35 -0.9 56.2 L-0.25 56.2 Q0.5 35 1.05 14.8 Z" fill="url(#rachisGrad)" stroke="#6e5635" stroke-width="0.32"/>
+  </g>
+</svg>
