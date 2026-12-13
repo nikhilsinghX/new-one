@@ -208,15 +208,35 @@
         <!-- The Prize Vault -->
         <article class="dark-panel" id="prizes">
           <div class="panel-head"><i data-ico="gift" class="ico-gold"></i><h3>The Prize Vault</h3></div>
-          
+
           <div class="vault-chest" data-art="treasureChest" data-img="assets/img/treasury.webp" data-alt="Glowing open treasure chest"></div>
           <div class="prize-pool-badge">₹1.5 lakh prize pool + goodies</div>
-          <ul class="prize-rows">
-            <li><i data-ico="trophy" class="ico-gold"></i><div><strong>Champion</strong><span>Prize amount to be announced</span></div></li>
-            <li><i data-ico="award" class="ico-gold"></i><div><strong>Runner Up</strong><span>Prize amount to be announced</span></div></li>
-            <li><i data-ico="star" class="ico-gold"></i><div><strong>People's Choice</strong><span>TBD + Exclusive Merch</span></div></li>
-            <li><i data-ico="gift" class="ico-gold"></i><div><strong>Special Awards</strong><span>Best Web3, Innovation &amp; Certificates for all</span></div></li>
-          </ul>
+          <div class="vault-action-row">
+            <button id="vault-toggle" class="btn-secondary btn-sm vault-toggle" type="button" hidden aria-expanded="false" aria-controls="vault-contents">Open Prize Vault</button>
+          </div>
+          <div id="vault-contents" class="vault-contents">
+            <div class="vault-group">
+              <h4 class="vault-cat">Cash Prizes</h4>
+              <ul class="prize-rows">
+                <li><i data-ico="trophy" class="ico-gold"></i><div><strong>Champion</strong><span>Prize amount to be announced</span></div></li>
+                <li><i data-ico="award" class="ico-gold"></i><div><strong>Runner Up</strong><span>Prize amount to be announced</span></div></li>
+                <li><i data-ico="star" class="ico-gold"></i><div><strong>People's Choice</strong><span>TBD</span></div></li>
+              </ul>
+            </div>
+            <div class="vault-group">
+              <h4 class="vault-cat">Track Awards</h4>
+              <ul class="prize-rows">
+                <li><i data-ico="wand" class="ico-gold"></i><div><strong>Special Awards</strong><span>Best Web3 &amp; Innovation</span></div></li>
+              </ul>
+            </div>
+            <div class="vault-group">
+              <h4 class="vault-cat">In-Kind Rewards</h4>
+              <ul class="prize-rows">
+                <li><i data-ico="gift" class="ico-gold"></i><div><strong>Goodies &amp; Merch</strong><span>Goodies &amp; Exclusive Merch (People's Choice)</span></div></li>
+                <li><i data-ico="scroll" class="ico-gold"></i><div><strong>Participation</strong><span>Certificates for all participants</span></div></li>
+              </ul>
+            </div>
+          </div>
         </article>
 
         <!-- Our Sponsors -->
@@ -319,7 +339,11 @@
           <div class="egg-slot" data-art="goldenEgg" data-img="assets/img/gilded-egg.webp" data-alt="Glowing Golden Egg engraved with a castle"></div>
           <div class="parchment-strip egg-note">
             <h4>The Golden Egg</h4>
-            <p>A special surprise challenge will be revealed during the event. Stay tuned!</p>
+            <p class="egg-teaser">A special surprise challenge will be revealed during the event. Stay tuned!</p>
+            <button id="egg-toggle" class="egg-toggle" type="button" hidden aria-expanded="false" aria-controls="egg-clue">Open Golden Egg</button>
+            <div id="egg-clue" class="egg-clue">
+              <p id="egg-clue-text">Official challenge statement will be published here once released by the organizers.</p>
+            </div>
           </div>
         </article>
       </div>

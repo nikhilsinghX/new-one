@@ -52,6 +52,10 @@ window.HW_CONFIG = {
     { id: "beyond",   name: "Beyond",   house: "navy", desc: "Bold ideas & decentralized futures" }
   ],
 
+  // Golden Egg Challenge: set by organizers (string or { title, brief }) once released.
+  // While null, the Golden Egg disclosure shows only the official "to be revealed" notice.
+  GOLDEN_EGG_CHALLENGE: null,
+
   // Backend endpoint: set to your API URL accepting POST JSON and returning {"reference":"HW-XXXX"}.
   // While null, registration runs honestly in DEMO mode using browser localStorage.
   API_URL: null

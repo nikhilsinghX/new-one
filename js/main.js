@@ -993,40 +993,189 @@
   if (page === "event") {
     var rc = null;
     try { rc = JSON.parse(sessionStorage.getItem("hw_receipt")); } catch (e) {}
-    if (rc) {
+    if (rc && rc.reference) {
       var rPanel = $("#receipt-panel");
-      if (rPanel) {
-        rPanel.hidden = false;
-        var refEl = $("#receipt-ref");
-        if (refEl) refEl.textContent = rc.reference;
-        var demoEl = $("#receipt-demo");
-        if (demoEl && rc.demo) {
-          demoEl.hidden = false;
-          $("h3", rPanel).textContent = "Demo entry saved";
-          var message = refEl.parentNode;
-          message.replaceChildren("Demo reference ID: ", refEl);
-        }
-      }
+      var autoplay = false;
       try {
         if (sessionStorage.getItem("hw_anim") === "1") {
           sessionStorage.removeItem("hw_anim");
-          if (rPanel) rPanel.dataset.autoplay = "true";
+          autoplay = true;
         }
       } catch (e) { /* The receipt remains accessible without autoplay. */ }
+
+      if (rPanel) {
+        rPanel.hidden = false;
+        if (autoplay) rPanel.dataset.autoplay = "true";
+        var refEl = $("#receipt-ref");
+        if (refEl) refEl.textContent = rc.reference;
+        var demoEl = $("#receipt-demo");
+        var headTitle = $("h3", rPanel);
+
+        if (rc.demo) {
+          if (demoEl) demoEl.hidden = false;
+          if (headTitle) headTitle.textContent = "Demo entry saved";
+          if (refEl && refEl.parentNode) {
+            refEl.parentNode.replaceChildren(
+              "Demo reference ID: ",
+              refEl,
+              ". Keep this ID for previewing; no registration was sent to a server."
+            );
+          }
+        } else {
+          rPanel.classList.add("has-owl-confirm");
+          if (fxOn && !reduced && autoplay) rPanel.classList.add("owl-arriving");
+          if (!rPanel.querySelector(".receipt-body")) {
+            var bodyWrap = document.createElement("div");
+            bodyWrap.className = "receipt-body";
+            while (rPanel.firstChild) bodyWrap.appendChild(rPanel.firstChild);
+            var owlBadge = document.createElement("div");
+            owlBadge.className = "receipt-owl-badge";
+            owlBadge.innerHTML = '<img src="assets/img/messenger.webp" width="92" height="103" alt="Owl carrying your sealed confirmation">';
+            rPanel.appendChild(owlBadge);
+            rPanel.appendChild(bodyWrap);
+          }
+          if (headTitle) headTitle.textContent = "Owl Post Confirmation — Entry Received";
+          if (refEl && refEl.parentNode) {
+            refEl.parentNode.replaceChildren(
+              "Your registration has been confirmed by the Hackwarts backend. Reference ID: ",
+              refEl,
+              ". Save this ID for campus check-in and watch official updates for Round 1 shortlisting (7 Feb 2027, tentative)."
+            );
+          }
+        }
+      }
     }
   }
 
-  /* ---------- 10. About Contact Form (mailto fallback, honest delivery) ---------- */
+  /* ---------- 10. About Contact Form (Backend or Honest mailto Handoff) ---------- */
   var cForm = $("#contact-form");
   if (cForm) {
+    var cBtn = $('button[type="submit"]', cForm);
+    var cOwl = $("#contact .post-owl");
+    var cStatus = $("#contact-status");
+    var copyTimer = null;
+
+    function renderContactStatus(kind, msgText, mailHref) {
+      if (!cStatus) return;
+      cStatus.className = kind ? "is-" + kind : "";
+      cStatus.replaceChildren(document.createTextNode(msgText));
+      if (mailHref) {
+        cStatus.appendChild(document.createTextNode(" "));
+        var link = document.createElement("a");
+        link.className = "contact-fallback-link";
+        link.href = mailHref;
+        link.textContent = "Open email draft";
+        cStatus.appendChild(link);
+      }
+      if (kind === "handoff" || kind === "error") {
+        cStatus.appendChild(document.createTextNode(" "));
+        var copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "contact-copy-btn";
+        copyBtn.textContent = "Copy " + C.EMAIL;
+        copyBtn.addEventListener("click", function () {
+          function markCopied() {
+            copyBtn.textContent = "Copied!";
+            if (copyTimer) clearTimeout(copyTimer);
+            copyTimer = setTimeout(function () { copyBtn.textContent = "Copy " + C.EMAIL; }, 1800);
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(C.EMAIL).then(markCopied).catch(function () {
+              copyBtn.textContent = C.EMAIL;
+            });
+          } else {
+            copyBtn.textContent = C.EMAIL;
+          }
+        });
+        cStatus.appendChild(copyBtn);
+      }
+    }
+
+    function triggerOwlState(cls) {
+      if (!cOwl || !fxOn || reduced) return;
+      cOwl.classList.remove("is-delivering", "is-handoff");
+      void cOwl.offsetWidth;
+      cOwl.classList.add(cls);
+    }
+
+    var cSubmitting = false;
     cForm.addEventListener("submit", function (ev) {
       ev.preventDefault();
+      if (cSubmitting) return;
+      if (cForm.checkValidity && !cForm.checkValidity()) {
+        if (cForm.reportValidity) cForm.reportValidity();
+        return;
+      }
+
       var fd = new FormData(cForm);
-      var subj = encodeURIComponent("[Hackwarts] " + fd.get("topic") + " — " + fd.get("name"));
-      var body = encodeURIComponent(fd.get("message") + "\n\nFrom: " + fd.get("name") + " (" + fd.get("email") + ")");
-      window.location.href = "mailto:" + C.EMAIL + "?subject=" + subj + "&body=" + body;
-      var st = $("#contact-status");
-      if (st) st.textContent = "Your email client should open. If it doesn't, write directly to " + C.EMAIL + ".";
+      var payload = {
+        name: String(fd.get("name") || "").trim(),
+        email: String(fd.get("email") || "").trim(),
+        topic: String(fd.get("topic") || "").trim(),
+        message: String(fd.get("message") || "").trim()
+      };
+      var subj = encodeURIComponent("[Hackwarts] " + payload.topic + " — " + payload.name);
+      var body = encodeURIComponent(payload.message + "\n\nFrom: " + payload.name + " (" + payload.email + ")");
+      var mailtoUrl = "mailto:" + C.EMAIL + "?subject=" + subj + "&body=" + body;
+
+      if (C.CONTACT_API_URL && window.fetch) {
+        cSubmitting = true;
+        cForm.setAttribute("aria-busy", "true");
+        if (cBtn) { cBtn.disabled = true; cBtn.textContent = "Sending Owl Post..."; }
+        renderContactStatus("pending", "Dispatching your message via Owl Post...");
+        fetch(C.CONTACT_API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        }).then(function (r) {
+          if (!r.ok) throw new Error("Server returned " + r.status);
+          return r.json().catch(function () { return {}; });
+        }).then(function () {
+          cSubmitting = false;
+          cForm.removeAttribute("aria-busy");
+          if (cBtn) { cBtn.disabled = false; cBtn.textContent = "Send Owl Post"; }
+          triggerOwlState("is-delivering");
+          renderContactStatus("success", "Owl Post received! The Hackwarts team will reply to " + payload.email + ".");
+          if (cForm.reset) cForm.reset();
+        }).catch(function (err) {
+          cSubmitting = false;
+          cForm.removeAttribute("aria-busy");
+          if (cBtn) { cBtn.disabled = false; cBtn.textContent = "Send Owl Post"; }
+          renderContactStatus(
+            "error",
+            "Could not send directly (" + (err && err.message ? err.message : "network error") + "). Your email app can still send it:",
+            mailtoUrl
+          );
+        });
+      } else {
+        cForm.setAttribute("aria-busy", "true");
+        if (cBtn) { cBtn.disabled = true; cBtn.textContent = "Opening Email App..."; }
+        renderContactStatus("pending", "Preparing your message for your email application...");
+        var handoffFailed = false;
+        try {
+          window.location.href = mailtoUrl;
+        } catch (err) {
+          handoffFailed = true;
+        }
+        setTimeout(function () {
+          cForm.removeAttribute("aria-busy");
+          if (cBtn) { cBtn.disabled = false; cBtn.textContent = "Send Owl Post"; }
+          if (handoffFailed) {
+            renderContactStatus(
+              "error",
+              "Your browser could not open an email client automatically. Please email " + C.EMAIL + " directly:",
+              mailtoUrl
+            );
+          } else {
+            triggerOwlState("is-handoff");
+            renderContactStatus(
+              "handoff",
+              "Your email application will handle sending this message to " + C.EMAIL + " (the website cannot confirm delivery automatically).",
+              mailtoUrl
+            );
+          }
+        }, 160);
+      }
     });
   }
 
@@ -1062,6 +1211,42 @@
         }
       }
       var trackOptions = $("#track-options");
+      var trackReveal = $("#track-reveal");
+      var trackRevealImg = $("#track-reveal-img");
+      var trackRevealName = $("#track-reveal-name");
+      var trackRevealDesc = $("#track-reveal-desc");
+      var trackRevealMeta = $("#track-reveal-meta");
+      function updateTrackReveal(animate) {
+        if (!trackOptions || !trackReveal || !C.TRACKS || !C.TRACKS.length) return;
+        var checked = $('input[name="track"]:checked', trackOptions);
+        var activeTrack = C.TRACKS[0];
+        if (checked) {
+          for (var ti = 0; ti < C.TRACKS.length; ti++) {
+            if (C.TRACKS[ti].name === checked.value) { activeTrack = C.TRACKS[ti]; break; }
+          }
+        }
+        trackReveal.hidden = false;
+        trackReveal.setAttribute("data-house", activeTrack.house || "");
+        if (trackRevealImg) {
+          trackRevealImg.src = "assets/img/banner-" + activeTrack.id + ".webp";
+          trackRevealImg.alt = activeTrack.name + " track banner";
+        }
+        if (trackRevealName) trackRevealName.textContent = activeTrack.name;
+        if (trackRevealDesc) trackRevealDesc.textContent = activeTrack.desc;
+        if (trackRevealMeta) {
+          var metaParts = [];
+          if (C.CORE_THEME) metaParts.push("Theme: " + C.CORE_THEME + (C.PREFERRED_DOMAIN ? " (" + C.PREFERRED_DOMAIN + " preferred)" : ""));
+          if (C.TEAM_LABEL) metaParts.push(C.TEAM_LABEL);
+          if (C.ELIGIBILITY) metaParts.push(C.ELIGIBILITY);
+          if (C.ELIGIBILITY_SUB) metaParts.push(C.ELIGIBILITY_SUB);
+          trackRevealMeta.textContent = metaParts.join(" • ");
+        }
+        trackReveal.classList.remove("is-unfurling");
+        if (animate && fxOn && !reduced) {
+          void trackReveal.offsetWidth;
+          trackReveal.classList.add("is-unfurling");
+        }
+      }
       if (trackOptions && C.TRACKS) {
         C.TRACKS.forEach(function (track, index) {
           var label = document.createElement("label");
@@ -1080,6 +1265,13 @@
           description.textContent = track.desc;
           label.append(radio, banner, title, description);
           trackOptions.appendChild(label);
+        });
+        updateTrackReveal(false);
+        trackOptions.addEventListener("change", function () {
+          updateTrackReveal(true);
+        });
+        fxCallbacks.push(function () {
+          if (trackReveal && (!fxOn || reduced)) trackReveal.classList.remove("is-unfurling");
         });
       }
 
@@ -1186,6 +1378,7 @@
         ev.preventDefault();
         if (submitted || cur !== 2 || !validateStep(2)) return;
         submitted = true;
+        regForm.setAttribute("aria-busy", "true");
         chips[2].removeAttribute("aria-current");
         chips[3].setAttribute("aria-current", "step");
         subBtn.disabled = true;
@@ -1193,12 +1386,14 @@
         var payload = collectData();
         payload.clientToken = clientToken;
         function finish(res) {
+          regForm.removeAttribute("aria-busy");
           sessionStorage.setItem("hw_receipt", JSON.stringify({ reference: res.reference, demo: res.demo, team: payload.team, track: payload.track }));
           sessionStorage.setItem("hw_anim", "1");
           window.location.href = "event.html";
         }
         function fail(err) {
           submitted = false;
+          regForm.removeAttribute("aria-busy");
           chips[3].removeAttribute("aria-current");
           chips[2].setAttribute("aria-current", "step");
           subBtn.disabled = false;
@@ -1217,6 +1412,7 @@
             if (!r.ok) throw new Error("Server returned " + r.status);
             return r.json();
           }).then(function (j) {
+            if (!j || !j.reference) throw new Error("Missing reference ID from server");
             finish({ reference: j.reference, demo: false });
           }).catch(fail);
         } else {
@@ -1932,5 +2128,298 @@
     });
 
     if (fxOn && !reduced) enableAnimatedRoute();
+  })();
+
+  /* ---------- 19. Gringotts Vault Prize Reveal (Event Page) ---------- */
+  (function initPrizeVault() {
+    if (page !== "event") return;
+    var prizesCard = $("#prizes");
+    var vaultBtn = $("#vault-toggle");
+    var vaultContents = $("#vault-contents");
+    if (!prizesCard || !vaultBtn || !vaultContents) return;
+
+    var chest = $(".vault-chest", prizesCard);
+    var isOpen = false;
+
+    function setVaultState(open, animate) {
+      isOpen = !!open;
+      vaultBtn.setAttribute("aria-expanded", String(isOpen));
+      vaultBtn.textContent = isOpen ? "Close Prize Vault" : "Open Prize Vault";
+      vaultContents.hidden = !isOpen;
+      prizesCard.classList.toggle("is-vault-open", isOpen);
+      prizesCard.classList.toggle("vault-sealed", !isOpen);
+      prizesCard.classList.remove("vault-opening");
+      if (isOpen && animate && fxOn && !reduced) {
+        void prizesCard.offsetWidth;
+        prizesCard.classList.add("vault-opening");
+      }
+    }
+
+    vaultBtn.hidden = false;
+    setVaultState(false, false);
+
+    vaultBtn.addEventListener("click", function () {
+      setVaultState(!isOpen, true);
+    });
+
+    if (chest) {
+      chest.addEventListener("click", function () {
+        setVaultState(!isOpen, true);
+      });
+    }
+
+    prizesCard.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && isOpen) {
+        ev.stopPropagation();
+        setVaultState(false, false);
+        vaultBtn.focus();
+      }
+    });
+
+    fxCallbacks.push(function () {
+      if (!fxOn || reduced) prizesCard.classList.remove("vault-opening");
+    });
+  })();
+
+  /* ---------- 20. Golden Egg Challenge Reveal (Event Page) ---------- */
+  (function initGoldenEgg() {
+    if (page !== "event") return;
+    var eggCard = $("#golden-egg");
+    var eggBtn = $("#egg-toggle");
+    var eggClue = $("#egg-clue");
+    var eggClueText = $("#egg-clue-text");
+    if (!eggCard || !eggBtn || !eggClue) return;
+
+    var eggSlot = $(".egg-slot", eggCard);
+    var approved = C.GOLDEN_EGG_CHALLENGE;
+    if (approved && eggClueText) {
+      if (typeof approved === "string" && approved.trim()) {
+        eggClueText.textContent = approved.trim();
+      } else if (typeof approved === "object" && approved.brief) {
+        eggClue.replaceChildren();
+        if (approved.title) {
+          var titleEl = document.createElement("strong");
+          titleEl.className = "egg-clue-title";
+          titleEl.textContent = String(approved.title);
+          eggClue.appendChild(titleEl);
+        }
+        var briefEl = document.createElement("p");
+        briefEl.id = "egg-clue-text";
+        briefEl.textContent = String(approved.brief);
+        eggClue.appendChild(briefEl);
+      }
+    }
+
+    var isOpen = false;
+    function setEggState(open, animate) {
+      isOpen = !!open;
+      eggBtn.setAttribute("aria-expanded", String(isOpen));
+      eggBtn.textContent = isOpen ? "Close Golden Egg" : "Open Golden Egg";
+      eggClue.hidden = !isOpen;
+      eggCard.classList.toggle("is-egg-open", isOpen);
+      eggCard.classList.toggle("egg-sealed", !isOpen);
+      eggCard.classList.remove("egg-opening");
+      if (isOpen && animate && fxOn && !reduced) {
+        void eggCard.offsetWidth;
+        eggCard.classList.add("egg-opening");
+      }
+    }
+
+    eggBtn.hidden = false;
+    setEggState(false, false);
+
+    eggBtn.addEventListener("click", function () {
+      setEggState(!isOpen, true);
+    });
+
+    if (eggSlot) {
+      eggSlot.addEventListener("click", function () {
+        setEggState(!isOpen, true);
+      });
+    }
+
+    eggCard.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && isOpen) {
+        ev.stopPropagation();
+        setEggState(false, false);
+        eggBtn.focus();
+      }
+    });
+
+    fxCallbacks.push(function () {
+      if (!fxOn || reduced) eggCard.classList.remove("egg-opening");
+    });
+  })();
+
+  /* ---------- 21. Continuous Background Music ---------- */
+  (function initBackgroundMusic() {
+    if (window.__hwBgAudio) return;
+    if (typeof window.Audio !== "function" && typeof document.createElement !== "function") return;
+
+    var AUDIO_SRC = "assets/audio/hackwarts-theme.mp3";
+    var STORE_KEY = "hw_bgm";
+    var DEFAULT_VOLUME = 0.35;
+    var UNLOCK_EVENTS = ["pointerdown", "touchstart", "keydown", "click"];
+
+    var audio = typeof window.Audio === "function"
+      ? new window.Audio(AUDIO_SRC)
+      : document.createElement("audio");
+    if (!audio) return;
+    if (!audio.src) audio.src = AUDIO_SRC;
+
+    window.__hwBgAudio = audio;
+    audio.loop = true;
+    audio.preload = "auto";
+    if ("playsInline" in audio) audio.playsInline = true;
+    try { audio.volume = DEFAULT_VOLUME; } catch (e) {}
+
+    var pendingSeek = null;
+    var playPending = false;
+    var loadFailed = false;
+    var unlockBound = false;
+    var lastSavedAt = 0;
+
+    function readSavedState() {
+      try {
+        var raw = sessionStorage.getItem(STORE_KEY);
+        if (!raw) return null;
+        var parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed.time !== "number" || !isFinite(parsed.time) || parsed.time < 0) {
+          return null;
+        }
+        return parsed;
+      } catch (e) { return null; }
+    }
+
+    function saveState(force) {
+      if (loadFailed) return;
+      var now = Date.now();
+      if (!force && now - lastSavedAt < 800) return;
+      var cur = Number(audio.currentTime);
+      if (!isFinite(cur) || cur < 0) return;
+      if (pendingSeek !== null && cur < 0.2) return;
+      lastSavedAt = now;
+      try {
+        sessionStorage.setItem(STORE_KEY, JSON.stringify({
+          time: Number(cur.toFixed(2)),
+          playing: !audio.paused
+        }));
+      } catch (e) {}
+    }
+
+    function applyPendingSeek() {
+      if (pendingSeek === null) return false;
+      var ready = typeof audio.readyState !== "number" || audio.readyState >= 1;
+      if (!ready) return false;
+      var target = pendingSeek;
+      var dur = Number(audio.duration);
+      if (isFinite(dur) && dur > 0.25) {
+        target = target % dur;
+        if (target >= dur - 0.15) target = 0;
+      }
+      try {
+        audio.currentTime = target;
+        pendingSeek = null;
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function onUnlockEvent() {
+      tryPlay();
+    }
+
+    function bindUnlockListeners() {
+      if (unlockBound || loadFailed) return;
+      unlockBound = true;
+      UNLOCK_EVENTS.forEach(function (evName) {
+        document.addEventListener(evName, onUnlockEvent, { capture: true, passive: true });
+      });
+    }
+
+    function removeUnlockListeners() {
+      if (!unlockBound) return;
+      unlockBound = false;
+      UNLOCK_EVENTS.forEach(function (evName) {
+        document.removeEventListener(evName, onUnlockEvent, { capture: true });
+      });
+    }
+
+    function tryPlay() {
+      if (loadFailed || playPending) return;
+      if (!audio.paused) {
+        removeUnlockListeners();
+        return;
+      }
+      applyPendingSeek();
+      try {
+        var res = audio.play();
+        if (res && typeof res.then === "function") {
+          playPending = true;
+          res.then(function () {
+            playPending = false;
+            applyPendingSeek();
+            removeUnlockListeners();
+            saveState(true);
+          }).catch(function () {
+            playPending = false;
+            if (!loadFailed) bindUnlockListeners();
+          });
+        } else {
+          applyPendingSeek();
+          if (!audio.paused) {
+            removeUnlockListeners();
+            saveState(true);
+          } else {
+            bindUnlockListeners();
+          }
+        }
+      } catch (e) {
+        playPending = false;
+        if (!loadFailed) bindUnlockListeners();
+      }
+    }
+
+    var saved = readSavedState();
+    if (saved && saved.time > 0) {
+      pendingSeek = saved.time;
+      applyPendingSeek();
+    }
+
+    audio.addEventListener("loadedmetadata", applyPendingSeek);
+    audio.addEventListener("canplay", applyPendingSeek);
+    audio.addEventListener("timeupdate", function () {
+      if (!audio.paused) saveState(false);
+    });
+    audio.addEventListener("ended", function () {
+      if (loadFailed) return;
+      if (!audio.loop) audio.loop = true;
+      try { audio.currentTime = 0; } catch (e) {}
+      tryPlay();
+    });
+    audio.addEventListener("error", function () {
+      loadFailed = true;
+      playPending = false;
+      removeUnlockListeners();
+    });
+
+    window.addEventListener("pagehide", function () { saveState(true); });
+    window.addEventListener("beforeunload", function () { saveState(true); });
+    window.addEventListener("pageshow", function (ev) {
+      if (ev.persisted && !loadFailed) {
+        var fresh = readSavedState();
+        if (fresh && fresh.time > 0) {
+          pendingSeek = fresh.time;
+          applyPendingSeek();
+        }
+        tryPlay();
+      }
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) saveState(true);
+    });
+
+    tryPlay();
   })();
 })();
