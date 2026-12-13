@@ -2422,4 +2422,497 @@
 
     tryPlay();
   })();
+
+  /* ---------- 22. Cinematic 3D Volumetric Ground Fog (Homepage WebGL) ---------- */
+  (function initVolumetricFog() {
+    if (page !== "home" || window.__hwVolumetricFog) return;
+
+    var DEFAULT_FOG_CFG = {
+      density: 99,
+      height: 0.34,
+      speed: 28,
+      goldenLight: 0,
+      turbulence: 78,
+      cloudSize: 58,
+      noiseScale: 64,
+      depth: 88,
+      ambientLight: 66,
+      absorption: 76,
+      opacity: 90,
+      quality: "auto"
+    };
+    var cfg = {};
+    function mergeFogConfig(patch) {
+      var src = C.VOLUMETRIC_FOG || {};
+      Object.keys(DEFAULT_FOG_CFG).forEach(function (k) {
+        if (patch && patch[k] !== undefined) cfg[k] = patch[k];
+        else if (cfg[k] === undefined) cfg[k] = src[k] !== undefined ? src[k] : DEFAULT_FOG_CFG[k];
+      });
+    }
+    mergeFogConfig(null);
+
+    var fogCanvas = document.createElement("canvas");
+    fogCanvas.id = "volumetric-fog-canvas";
+    fogCanvas.setAttribute("aria-hidden", "true");
+
+    var anchor = $("#magic-3d-canvas");
+    if (anchor && anchor.parentNode && anchor.parentNode.insertBefore) {
+      anchor.parentNode.insertBefore(fogCanvas, anchor.nextSibling);
+    } else if (document.body.insertBefore) {
+      document.body.insertBefore(fogCanvas, document.body.firstChild || null);
+    } else {
+      document.body.appendChild(fogCanvas);
+    }
+
+    function renderStaticFallback() {
+      var cw = window.innerWidth || 1280;
+      var ch = window.innerHeight || 720;
+      var fw = Math.max(320, Math.min(960, Math.round(cw * 0.5)));
+      var fh = Math.max(200, Math.min(540, Math.round(ch * 0.5)));
+      fogCanvas.width = fw;
+      fogCanvas.height = fh;
+      var ctx2d = null;
+      try { ctx2d = fogCanvas.getContext("2d"); } catch (e) { ctx2d = null; }
+      if (!ctx2d) { if (fogCanvas.remove) fogCanvas.remove(); return; }
+      ctx2d.clearRect(0, 0, fw, fh);
+      var hFrac = Math.max(0.18, Math.min(0.65, Number(cfg.height) || 0.34));
+      var baseOp = Math.max(0.25, Math.min(0.95, (Number(cfg.opacity) || 90) / 100));
+      var topY = fh * (1 - hFrac * 1.35);
+      var gBase = ctx2d.createLinearGradient(0, topY, 0, fh);
+      gBase.addColorStop(0, "rgba(20, 36, 59, 0)");
+      gBase.addColorStop(0.45, "rgba(67, 93, 120, " + (0.32 * baseOp).toFixed(2) + ")");
+      gBase.addColorStop(1, "rgba(12, 23, 44, " + (0.78 * baseOp).toFixed(2) + ")");
+      ctx2d.fillStyle = gBase;
+      ctx2d.fillRect(0, topY, fw, fh - topY);
+      [
+        [0.2, 0.88, 0.36, 0.24, 0.36],
+        [0.52, 0.82, 0.42, 0.26, 0.42],
+        [0.84, 0.89, 0.38, 0.22, 0.34]
+      ].forEach(function (plume) {
+        var cx = fw * plume[0], cy = fh * plume[1], rx = fw * plume[2], ry = fh * plume[3];
+        ctx2d.save();
+        ctx2d.translate(cx, cy);
+        ctx2d.scale(1, ry / Math.max(1, rx));
+        var rg = ctx2d.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
+        rg.addColorStop(0, "rgba(163, 182, 202, " + (plume[4] * baseOp).toFixed(2) + ")");
+        rg.addColorStop(0.55, "rgba(67, 93, 120, " + (plume[4] * 0.55 * baseOp).toFixed(2) + ")");
+        rg.addColorStop(1, "rgba(8, 15, 32, 0)");
+        ctx2d.fillStyle = rg;
+        ctx2d.beginPath();
+        ctx2d.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx2d.fill();
+        ctx2d.restore();
+      });
+    }
+
+    var gl = null;
+    try {
+      var glOpts = {
+        alpha: true,
+        premultipliedAlpha: true,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: false,
+        powerPreference: "low-power"
+      };
+      gl = fogCanvas.getContext("webgl2", glOpts) ||
+           fogCanvas.getContext("webgl", glOpts) ||
+           fogCanvas.getContext("experimental-webgl", glOpts);
+    } catch (e) { gl = null; }
+
+    if (!gl) {
+      window.__hwVolumetricFog = { mode: "static-2d-fallback" };
+      renderStaticFallback();
+      window.addEventListener("resize", renderStaticFallback, { passive: true });
+      window.hwFog = {
+        getConfig: function () { return Object.assign({}, cfg); },
+        setConfig: function (patch) { mergeFogConfig(patch); renderStaticFallback(); },
+        getStats: function () { return { webglMode: "static-2d-fallback", fps: 0, avgFrameMs: 0, qualityTier: "fallback", steps: 0, resolutionScale: 0.5 }; }
+      };
+      return;
+    }
+
+    var TIERS = {
+      high:   { steps: 16, scale: 0.56, maxW: 920,  maxH: 580 },
+      medium: { steps: 12, scale: 0.48, maxW: 720,  maxH: 460 },
+      low:    { steps: 11, scale: 0.54, maxW: 480,  maxH: 460 }
+    };
+
+    function pickInitialTier() {
+      if (cfg.quality === "high" || cfg.quality === "medium" || cfg.quality === "low") return cfg.quality;
+      var w = window.innerWidth || 1280;
+      if (w <= 640) return "low";
+      if (w <= 1024) return "medium";
+      return "high";
+    }
+    var currentTier = pickInitialTier();
+
+    var vertSrc =
+      "attribute vec2 a_pos;" +
+      "void main(){" +
+      "  gl_Position = vec4(a_pos, 0.0, 1.0);" +
+      "}";
+
+    function buildFragSrc(stepsCount) {
+      return (
+        "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
+        "uniform vec2 u_res;" +
+        "uniform float u_time;" +
+        "uniform float u_scroll;" +
+        "uniform vec2 u_pointer;" +
+        "uniform vec4 u_p0;" + // density(0..1), height(0..1), speed(0..1), turbulence(0..1)
+        "uniform vec4 u_p1;" + // cloudSize(0..1), noiseScale(0..1), depth(0..1), goldenLight(0..1)
+        "uniform vec4 u_p2;" + // ambientLight(0..1), absorption(0..1), opacity(0..1), pointerOn(0..1)
+        "float hash31(vec3 p){" +
+        "  p = fract(p * vec3(0.1031, 0.1030, 0.0973));" +
+        "  p += dot(p, p.yxz + 33.33);" +
+        "  return fract((p.x + p.y) * p.z);" +
+        "}" +
+        "float noise3(vec3 p){" +
+        "  vec3 i = floor(p);" +
+        "  vec3 f = fract(p);" +
+        "  vec3 u = f * f * (3.0 - 2.0 * f);" +
+        "  float n000 = hash31(i);" +
+        "  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));" +
+        "  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));" +
+        "  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));" +
+        "  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));" +
+        "  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));" +
+        "  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));" +
+        "  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));" +
+        "  float nx00 = mix(n000, n100, u.x);" +
+        "  float nx10 = mix(n010, n110, u.x);" +
+        "  float nx01 = mix(n001, n101, u.x);" +
+        "  float nx11 = mix(n011, n111, u.x);" +
+        "  return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);" +
+        "}" +
+        "float fbm3(vec3 p){" +
+        "  float v = 0.0;" +
+        "  float a = 0.54;" +
+        "  mat2 r = mat2(0.80, -0.60, 0.60, 0.80);" +
+        "  for(int i = 0; i < 3; i++){" +
+        "    v += a * noise3(p);" +
+        "    p.xz = r * p.xz;" +
+        "    p = p * 2.08 + vec3(13.1, 7.7, 5.3);" +
+        "    a *= 0.46;" +
+        "  }" +
+        "  return v;" +
+        "}" +
+        "void main(){" +
+        "  vec2 uv = gl_FragCoord.xy / max(u_res, vec2(1.0));" +
+        "  float maxBand = clamp(u_p0.y + 0.22, 0.28, 0.76);" +
+        "  if(uv.y > maxBand){ gl_FragColor = vec4(0.0); return; }" +
+        "  float aspect = u_res.x / max(u_res.y, 1.0);" +
+        "  float effAspect = max(aspect, 0.82);" +
+        "  float flowT = u_time * (0.26 + u_p0.z * 1.45);" +
+        "  float macroFreq = mix(3.4, 1.65, u_p1.x);" +
+        "  float detailFreq = mix(0.95, 2.25, u_p1.y);" +
+        "  float turbAmt = 0.78 + u_p0.w * 1.35;" +
+        "  float wispNoise = fbm3(vec3(uv.x * effAspect * 3.1 + flowT * 0.06, 0.8, flowT * 0.035));" +
+        "  float wispDetail = noise3(vec3(uv.x * effAspect * 6.5 - flowT * 0.08, 1.9, flowT * 0.04));" +
+        "  float dynHeight = clamp(u_p0.y + (wispNoise - 0.48) * 0.28 + (wispDetail - 0.5) * 0.12, 0.14, maxBand - 0.01);" +
+        "  float heightMask = smoothstep(dynHeight + 0.06, 0.015, uv.y);" +
+        "  if(heightMask < 0.002){ gl_FragColor = vec4(0.0); return; }" +
+        "  float groundCore = smoothstep(u_p0.y * 0.78, 0.0, uv.y);" +
+        "  vec2 p = vec2((uv.x - 0.5) * effAspect, uv.y - 0.10);" +
+        "  vec3 ro = vec3(u_pointer.x * 0.10, 0.28, u_scroll * 0.58);" +
+        "  vec3 rd = normalize(vec3(p.x * 1.12, (uv.y - 0.18) * 0.96 - 0.10, 1.0));" +
+        "  vec3 colMidnight = vec3(0.031, 0.059, 0.125);" +
+        "  vec3 colDeepBlue = vec3(0.078, 0.141, 0.231);" +
+        "  vec3 colMistBlue = vec3(0.263, 0.365, 0.471);" +
+        "  vec3 colSilver   = vec3(0.67, 0.75, 0.83);" +
+        "  vec3 colGold     = vec3(0.831, 0.651, 0.353);" +
+        "  vec3 lightDir = normalize(vec3(-0.34, 0.86, 0.38));" +
+        "  float tMin = 0.38;" +
+        "  float tMax = mix(2.7, 4.9, u_p1.z);" +
+        "  float stepSize = (tMax - tMin) / float(" + stepsCount + ");" +
+        "  float t = tMin + 0.35 * stepSize;" +
+        "  float trans = 1.0;" +
+        "  vec3 accum = vec3(0.0);" +
+        "  float phaseBoost = pow(max(dot(rd, -lightDir), 0.0), 2.5) * 0.18;" +
+        "  float goldMixAmt = 0.0;" +
+        "  if(u_p1.w > 0.001){" +
+        "    vec2 dL = (uv - vec2(0.14, 0.34)) * vec2(1.4, 2.1);" +
+        "    vec2 dR = (uv - vec2(0.86, 0.34)) * vec2(1.4, 2.1);" +
+        "    vec2 dW = (uv - vec2(u_pointer.x * 0.5 + 0.5, 1.0 - (u_pointer.y * 0.5 + 0.5))) * vec2(effAspect, 1.0);" +
+        "    float torchL = exp(-dot(dL, dL) * 4.8);" +
+        "    float torchR = exp(-dot(dR, dR) * 4.8);" +
+        "    float wandG = u_p2.w * exp(-dot(dW, dW) * 16.0);" +
+        "    goldMixAmt = u_p1.w * clamp(torchL * 0.42 + torchR * 0.42 + wandG * 0.45 + 0.10, 0.0, 0.72);" +
+        "  }" +
+        "  float densGain = mix(0.25, 1.55, u_p0.x);" +
+        "  float absorbGain = mix(0.45, 1.55, u_p2.y);" +
+        "  float ambBoost = 0.68 + u_p2.x * 0.72;" +
+        "  for(int i = 0; i < " + stepsCount + "; i++){" +
+        "    if(trans < 0.04) break;" +
+        "    vec3 pos = ro + rd * t;" +
+        "    float fgWeight = 1.0 - smoothstep(0.60, 1.95, t);" +
+        "    float bgWeight = smoothstep(2.15, tMax * 0.88, t);" +
+        "    float layerFlow = mix(0.12, 0.042, bgWeight) + fgWeight * 0.065;" +
+        "    vec3 wind = vec3(flowT * layerFlow, -flowT * 0.028, flowT * (layerFlow * 0.52));" +
+        "    vec3 q = pos * vec3(macroFreq, 1.65, macroFreq * 0.85) + wind;" +
+        "    float wA = fbm3(q * 0.68 + vec3(1.7, 0.4, 2.9));" +
+        "    float wB = noise3(q * 1.15 + vec3(5.3, -flowT * 0.04, 1.1));" +
+        "    vec3 qWarped = q + vec3(wA - 0.48, (wB - 0.5) * 0.72, (wA - 0.48) * 0.55) * turbAmt;" +
+        "    float macroCloud = fbm3(qWarped);" +
+        "    float microEddy = noise3(qWarped * (2.1 * detailFreq) + vec3(-flowT * 0.09, flowT * 0.035, 0.0));" +
+        "    float rawShape = clamp((macroCloud * 0.72 + microEddy * 0.28 - 0.31) * 2.35, 0.0, 1.0);" +
+        "    float shapeGate = smoothstep(0.28 - groundCore * 0.16, 0.80, rawShape);" +
+        "    float sculpted = pow(shapeGate, mix(2.25, 1.18, groundCore));" +
+        "    float heightDecay = exp(-max(0.0, pos.y + 0.14) * mix(1.65, 0.95, bgWeight));" +
+        "    float depthEnvelope = mix(1.32, 0.42, bgWeight) * (0.72 + 0.56 * fgWeight);" +
+        "    float density = sculpted * heightDecay * heightMask * depthEnvelope * densGain;" +
+        "    if(density > 0.004){" +
+        "      float sh1 = fbm3(qWarped + lightDir * 0.36);" +
+        "      float ridgeRelief = clamp((macroCloud - sh1) * 4.4 + 0.40, 0.0, 1.0);" +
+        "      float skyExpose = clamp(exp(-max(0.0, sh1 - 0.28) * absorbGain) * ridgeRelief * 1.45 + (1.0 - sculpted) * 0.22 + phaseBoost, 0.0, 1.2);" +
+        "      float lit = clamp(skyExpose * ambBoost, 0.0, 1.0);" +
+        "      vec3 baseTone = mix(colMidnight, colDeepBlue, smoothstep(0.05, 0.25, lit));" +
+        "      baseTone = mix(baseTone, colMistBlue, smoothstep(0.18, 0.52, lit));" +
+        "      baseTone = mix(baseTone, colSilver, smoothstep(0.36, 0.82, lit) * (0.68 + 0.32 * fgWeight));" +
+        "      vec3 litColor = goldMixAmt > 0.001 ? mix(baseTone, colGold, goldMixAmt * (0.18 + 0.42 * lit)) : baseTone;" +
+        "      float stepTrans = exp(-density * stepSize * 1.42);" +
+        "      accum += trans * litColor * (1.0 - stepTrans);" +
+        "      trans *= stepTrans;" +
+        "    }" +
+        "    t += stepSize;" +
+        "  }" +
+        "  float maxAlpha = clamp(u_p2.z, 0.15, 0.92);" +
+        "  float rawAlpha = clamp(1.0 - trans, 0.0, 1.0);" +
+        "  float alphaCap = min(1.0, maxAlpha / max(rawAlpha, 0.0001));" +
+        "  gl_FragColor = vec4(accum * alphaCap * heightMask, rawAlpha * alphaCap * heightMask);" +
+        "}"
+      );
+    }
+
+    function compile(type, src) {
+      var sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    }
+
+    var prog = null, buf = null;
+    var uRes = null, uTime = null, uScroll = null, uPointer = null;
+    var uP0 = null, uP1 = null, uP2 = null;
+
+    function initPipeline(tierName) {
+      var spec = TIERS[tierName] || TIERS.medium;
+      if (prog) { try { gl.deleteProgram(prog); } catch (e) {} prog = null; }
+      var vs = compile(gl.VERTEX_SHADER, vertSrc);
+      var fs = compile(gl.FRAGMENT_SHADER, buildFragSrc(spec.steps));
+      if (!vs || !fs) {
+        if (vs) gl.deleteShader(vs);
+        if (fs) gl.deleteShader(fs);
+        return false;
+      }
+      var nextProg = gl.createProgram();
+      if (!nextProg) return false;
+      gl.attachShader(nextProg, vs);
+      gl.attachShader(nextProg, fs);
+      gl.linkProgram(nextProg);
+      if (!gl.getProgramParameter(nextProg, gl.LINK_STATUS)) {
+        gl.deleteProgram(nextProg);
+        return false;
+      }
+      prog = nextProg;
+      gl.useProgram(prog);
+
+      buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+      var aPos = gl.getAttribLocation(prog, "a_pos");
+      gl.enableVertexAttribArray(aPos);
+      gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+      uRes = gl.getUniformLocation(prog, "u_res");
+      uTime = gl.getUniformLocation(prog, "u_time");
+      uScroll = gl.getUniformLocation(prog, "u_scroll");
+      uPointer = gl.getUniformLocation(prog, "u_pointer");
+      uP0 = gl.getUniformLocation(prog, "u_p0");
+      uP1 = gl.getUniformLocation(prog, "u_p1");
+      uP2 = gl.getUniformLocation(prog, "u_p2");
+      return true;
+    }
+
+    if (!initPipeline(currentTier)) {
+      window.__hwVolumetricFog = { mode: "static-2d-fallback" };
+      renderStaticFallback();
+      window.addEventListener("resize", renderStaticFallback, { passive: true });
+      return;
+    }
+
+    var vw = 1, vh = 1;
+    var rafId = null;
+    var startTs = performance.now ? performance.now() : Date.now();
+    var targetPx = 0, targetPy = 0, curPx = 0, curPy = 0, pointerActive = 0;
+    var lastFrameTs = 0;
+    var avgFrameMs = 16.7;
+    var slowStreak = 0;
+
+    function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+
+    function resizeFog() {
+      var spec = TIERS[currentTier] || TIERS.medium;
+      var cw = window.innerWidth || 1280;
+      var ch = window.innerHeight || 720;
+      vw = Math.max(160, Math.min(spec.maxW, Math.round(cw * spec.scale)));
+      vh = Math.max(120, Math.min(spec.maxH, Math.round(ch * spec.scale)));
+      fogCanvas.width = vw;
+      fogCanvas.height = vh;
+      gl.viewport(0, 0, vw, vh);
+    }
+
+    function drawFog(nowTs) {
+      if (!prog || (gl.isContextLost && gl.isContextLost())) return;
+      var ts = nowTs || (performance.now ? performance.now() : Date.now());
+      var elapsed = (ts - startTs) * 0.001;
+      curPx += (targetPx - curPx) * 0.08;
+      curPy += (targetPy - curPy) * 0.08;
+      var maxScroll = Math.max(1, (document.documentElement.scrollHeight || 2000) - (window.innerHeight || 800));
+      var scrollNorm = clamp01((window.scrollY || 0) / maxScroll);
+
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform2f(uRes, vw, vh);
+      gl.uniform1f(uTime, reduced ? 4.2 : elapsed);
+      gl.uniform1f(uScroll, scrollNorm);
+      gl.uniform2f(uPointer, curPx, curPy);
+      gl.uniform4f(
+        uP0,
+        clamp01((Number(cfg.density) || 99) / 100),
+        Math.max(0.12, Math.min(0.65, Number(cfg.height) || 0.34)),
+        clamp01((Number(cfg.speed) || 28) / 100),
+        clamp01((Number(cfg.turbulence) || 78) / 100)
+      );
+      gl.uniform4f(
+        uP1,
+        clamp01((Number(cfg.cloudSize) || 58) / 100),
+        clamp01((Number(cfg.noiseScale) || 64) / 100),
+        clamp01((Number(cfg.depth) || 88) / 100),
+        clamp01((Number(cfg.goldenLight) || 0) / 100)
+      );
+      gl.uniform4f(
+        uP2,
+        clamp01((Number(cfg.ambientLight) || 66) / 100),
+        clamp01((Number(cfg.absorption) || 76) / 100),
+        clamp01((Number(cfg.opacity) || 90) / 100),
+        pointerActive
+      );
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    function adaptQuality(ts) {
+      if (cfg.quality !== "auto" || !lastFrameTs) { lastFrameTs = ts; return; }
+      var dt = ts - lastFrameTs;
+      lastFrameTs = ts;
+      if (dt > 0 && dt < 200) {
+        avgFrameMs = avgFrameMs * 0.9 + dt * 0.1;
+        if (avgFrameMs > 29 && currentTier !== "low") {
+          slowStreak++;
+          if (slowStreak >= 24) {
+            slowStreak = 0;
+            currentTier = currentTier === "high" ? "medium" : "low";
+            if (initPipeline(currentTier)) resizeFog();
+          }
+        } else {
+          slowStreak = 0;
+        }
+      }
+    }
+
+    function loop(nowTs) {
+      rafId = null;
+      if (!fxOn || reduced || document.hidden) return;
+      adaptQuality(nowTs || (performance.now ? performance.now() : Date.now()));
+      drawFog(nowTs);
+      rafId = requestAnimationFrame(loop);
+    }
+
+    function syncFog() {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+      lastFrameTs = 0;
+      drawFog(performance.now ? performance.now() : Date.now());
+      if (fxOn && !reduced && !document.hidden) rafId = requestAnimationFrame(loop);
+    }
+
+    window.__hwVolumetricFog = { mode: "webgl" };
+    window.hwFog = {
+      getConfig: function () { return Object.assign({}, cfg); },
+      setConfig: function (patch) {
+        var prevQ = cfg.quality;
+        mergeFogConfig(patch);
+        if (cfg.quality !== prevQ) {
+          currentTier = pickInitialTier();
+          initPipeline(currentTier);
+          resizeFog();
+        }
+        drawFog(performance.now ? performance.now() : Date.now());
+      },
+      getStats: function () {
+        var spec = TIERS[currentTier] || TIERS.medium;
+        return {
+          webglMode: "webgl",
+          fps: avgFrameMs > 0 ? Math.round(1000 / avgFrameMs) : 60,
+          avgFrameMs: Number(avgFrameMs.toFixed(1)),
+          qualityTier: currentTier,
+          steps: spec.steps,
+          resolutionScale: spec.scale,
+          width: vw,
+          height: vh
+        };
+      }
+    };
+
+    if (fine) {
+      window.addEventListener("pointermove", function (ev) {
+        if (ev.pointerType === "touch") return;
+        targetPx = ((ev.clientX / Math.max(1, window.innerWidth)) - 0.5) * 2.0;
+        targetPy = ((ev.clientY / Math.max(1, window.innerHeight)) - 0.5) * 2.0;
+        pointerActive = 1.0;
+      }, { passive: true });
+      window.addEventListener("pointerleave", function () {
+        pointerActive = 0.0;
+      });
+    }
+
+    window.addEventListener("resize", function () {
+      if (cfg.quality === "auto") {
+        var ideal = pickInitialTier();
+        if (ideal !== currentTier && TIERS[ideal].steps < TIERS[currentTier].steps) {
+          currentTier = ideal;
+          initPipeline(currentTier);
+        }
+      }
+      resizeFog();
+      drawFog(performance.now ? performance.now() : Date.now());
+    }, { passive: true });
+
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) syncFog();
+      else if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    });
+
+    fogCanvas.addEventListener("webglcontextlost", function (ev) {
+      ev.preventDefault();
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    });
+    fogCanvas.addEventListener("webglcontextrestored", function () {
+      if (initPipeline(currentTier)) {
+        resizeFog();
+        syncFog();
+      }
+    });
+
+    fxCallbacks.push(syncFog);
+
+    resizeFog();
+    syncFog();
+  })();
 })();

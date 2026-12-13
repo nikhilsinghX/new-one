@@ -56,6 +56,22 @@ window.HW_CONFIG = {
   // While null, the Golden Egg disclosure shows only the official "to be revealed" notice.
   GOLDEN_EGG_CHALLENGE: null,
 
+  // Homepage 3D Volumetric Fog controls (normalized 0–100 artist parameters + height fraction)
+  VOLUMETRIC_FOG: {
+    density: 99,
+    height: 0.34,
+    speed: 28,
+    goldenLight: 0,
+    turbulence: 78,
+    cloudSize: 58,
+    noiseScale: 64,
+    depth: 88,
+    ambientLight: 66,
+    absorption: 76,
+    opacity: 90,
+    quality: "auto"
+  },
+
   // Backend endpoint: set to your API URL accepting POST JSON and returning {"reference":"HW-XXXX"}.
   // While null, registration runs honestly in DEMO mode using browser localStorage.
   API_URL: null
