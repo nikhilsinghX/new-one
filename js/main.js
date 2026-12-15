@@ -31,8 +31,9 @@
   var navItems = [
     ["index.html", "home", "Home"],
     ["about.html", "about", "About"],
-    ["register.html", "register", "Registration"],
     ["event.html", "event", "Event Details"],
+    ["legends.html", "legends", "Hall of Legends"],
+    ["register.html", "register", "Registration"],
     ["about.html#contact", "contact", "Contact"]
   ];
   var ctaHtml = C.REG_OPEN
@@ -123,16 +124,39 @@
   /* ---------- 5. Magic effects ---------- */
   // Start the canvas scenes unless the visitor opted out. Cursor and parallax
   // effects continue to follow the device's reduced-motion preference.
+  function addMediaListener(mq, fn) {
+    if (!mq || !fn) return;
+    if (typeof mq.addEventListener === "function") mq.addEventListener("change", fn);
+    else if (typeof mq.addListener === "function") mq.addListener(fn);
+  }
+  function matchMq(q) {
+    if (!window.matchMedia) return null;
+    try { return window.matchMedia(q); } catch (e) { return null; }
+  }
+  var primaryFineMq = matchMq("(hover: hover) and (pointer: fine)");
+  var anyFineMq = matchMq("(any-pointer: fine)");
+  var anyHoverMq = matchMq("(any-hover: hover)");
+  var finePointerDetected = false;
+  function detectFineInput() {
+    if (finePointerDetected) return true;
+    if (anyFineMq && anyFineMq.matches) return true;
+    if (primaryFineMq && primaryFineMq.matches) return true;
+    if (anyHoverMq && anyHoverMq.matches) return true;
+    return false;
+  }
+
   function scenesEnabled() {
     return ls("hw_fx") !== "off";
   }
   var fxOn = scenesEnabled();
-  var fine = window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  var fine = detectFineInput();
 
   var fxCallbacks = [];
   function applyFx() {
+    fine = detectFineInput();
     document.body.classList.toggle("scene-motion", fxOn);
     document.body.classList.toggle("magic", fxOn && !reduced);
+    document.body.classList.toggle("cursor-on", fxOn && !!fine);
     document.body.classList.toggle("fine", !!fine);
     var btn = $("#fx-toggle");
     if (btn) {
@@ -158,10 +182,17 @@
   window.addEventListener("pageshow", function (ev) {
     if (ev.persisted) syncEffects();
   });
-  motionPreference.addEventListener("change", function () {
+  addMediaListener(motionPreference, function () {
     reduced = motionPreference.matches;
     syncEffects();
   });
+  function onCapabilityChange() {
+    if (!detectFineInput()) finePointerDetected = false;
+    applyFx();
+  }
+  addMediaListener(primaryFineMq, onCapabilityChange);
+  addMediaListener(anyFineMq, onCapabilityChange);
+  addMediaListener(anyHoverMq, onCapabilityChange);
   applyFx();
 
   var wand = $("#wand-cursor");
@@ -173,44 +204,63 @@
   var wandX = null, wandY = null;
   var suppressNextClickSpark = false;
   var clickFlashTimer = null;
+  var cursorControllerInitialized = false;
 
   function syncCursorClasses() {
-    var active = fxOn && !reduced;
-    document.body.classList.toggle("wand-ready", wandAssetReady && active);
-    document.body.classList.toggle("quill-ready", quillAssetReady && active);
+    fine = detectFineInput();
+    var cursorAllowed = fxOn && !!fine;
+    var pointerVisible = cursorAllowed && wandAssetReady && wandX !== null && wandY !== null &&
+      !!wand && !wand.classList.contains("is-idle") && !wand.classList.contains("is-native");
+    document.body.classList.toggle("cursor-on", cursorAllowed);
+    document.body.classList.toggle("fine", !!fine);
+    document.body.classList.toggle("wand-ready", wandAssetReady && cursorAllowed);
+    document.body.classList.toggle("quill-ready", quillAssetReady && cursorAllowed);
+    document.body.classList.toggle("cursor-visible", pointerVisible);
+    if (!cursorAllowed || !wandAssetReady) {
+      document.body.classList.remove("quill-active", "cursor-visible");
+    }
   }
   function bindCursorAsset(imgEl, onReady) {
-    if (!imgEl) return;
-    if (imgEl.complete && imgEl.naturalWidth > 0) {
-      onReady(true);
-    } else {
-      imgEl.addEventListener("load", function () { onReady(imgEl.naturalWidth > 0); });
-      imgEl.addEventListener("error", function () { onReady(false); });
-    }
+    if (!imgEl) { onReady(false); return; }
+    imgEl.addEventListener("load", function () { onReady(imgEl.naturalWidth > 0); });
+    imgEl.addEventListener("error", function () { onReady(false); });
+    if (imgEl.complete && imgEl.naturalWidth > 0) onReady(true);
   }
   bindCursorAsset(wandImg, function (ok) { wandAssetReady = ok; syncCursorClasses(); });
   bindCursorAsset(quillImg, function (ok) { quillAssetReady = ok; syncCursorClasses(); });
-  fxCallbacks.push(function (enabled) {
+  fxCallbacks.push(function () {
+    if (!fxOn || !detectFineInput()) {
+      if (wand) {
+        wand.classList.add("is-idle");
+        wand.classList.remove("is-quill", "is-writing", "is-native", "hot");
+      }
+      if (wandLight) {
+        wandLight.classList.add("is-idle");
+        wandLight.classList.remove("is-quill", "is-hot", "is-casting");
+      }
+      document.body.classList.remove("quill-active", "cursor-visible");
+    } else if (reduced) {
+      if (wand) wand.classList.remove("is-writing", "is-clicking", "is-charging", "is-casting");
+      if (wandLight) wandLight.classList.add("is-idle");
+    }
     syncCursorClasses();
-    if (!enabled && wand) wand.classList.add("is-idle");
-    if (!enabled && wand) wand.classList.remove("is-quill", "is-writing", "is-native", "hot");
-    if (!enabled && wandLight) wandLight.classList.add("is-idle");
-    if (!enabled && wandLight) wandLight.classList.remove("is-quill", "is-hot", "is-casting");
-    document.body.classList.remove("quill-active");
   });
 
-  if (fine) {
+  if (!cursorControllerInitialized) {
+    cursorControllerInitialized = true;
     var lx = null, ly = null, acc = 0, leftFoot = true, marks = [], busy = false, pending = null;
-    var lastSparkAt = 0, lastPointerDownAt = 0;
+    var lastSparkAt = 0, lastPointerDownAt = 0, lastPointerMoveAt = 0, lastTouchInputAt = 0;
     var footSvg = '<svg viewBox="0 0 10 18"><ellipse cx="5" cy="6" rx="4" ry="5.8"/><ellipse cx="5" cy="15" rx="2.8" ry="2.5"/></svg>';
-    var HOT_SEL = "a,button,summary,[role='button'],[role='link'],label,.seal-trigger,.faq-btn,input[type='radio'],input[type='checkbox'],input[type='submit'],input[type='button']";
+    var HOT_SEL = "a,button,summary,[role='button'],[role='link'],label,.seal-trigger,.faq-btn,input[type='radio'],input[type='checkbox'],input[type='submit'],input[type='button'],.legend-trigger";
     var NATIVE_SEL = "input:not([type='radio']):not([type='checkbox']):not([type='submit']):not([type='button']),textarea,select,[contenteditable='true']";
     var WRITING_SEL = "input:not([type='radio']):not([type='checkbox']):not([type='submit']):not([type='button']),textarea,[contenteditable='true']";
     var QUILL_ZONE_SEL = "[data-cursor-zone='quill']";
 
     function resetCursorState() {
       lx = null;
-      document.body.classList.remove("quill-active");
+      wandX = null;
+      wandY = null;
+      document.body.classList.remove("quill-active", "cursor-visible");
       if (wand) wand.classList.add("is-idle");
       if (wand) wand.classList.remove("is-quill", "is-writing", "is-native", "hot");
       if (wandLight) wandLight.classList.add("is-idle");
@@ -220,18 +270,21 @@
     function moveWandTo(x, y) {
       wandX = x;
       wandY = y;
-      if (!wand || !wandAssetReady || !document.body.classList.contains("magic")) return;
+      if (!wand || !wandAssetReady || !fxOn || !detectFineInput()) return;
       var pos = "translate3d(" + x + "px," + y + "px,0)";
       wand.style.transform = pos;
       wand.classList.remove("is-idle");
-      if (wandLight) {
+      if (wandLight && !reduced) {
         wandLight.style.transform = pos;
         wandLight.classList.remove("is-idle");
+      } else if (wandLight) {
+        wandLight.classList.add("is-idle");
       }
+      syncCursorClasses();
     }
 
     function emitCursorSparkles(cx, cy, golden) {
-      if (!document.body.classList.contains("magic") || !wandAssetReady) return;
+      if (!document.body.classList.contains("magic") || !wandAssetReady || !detectFineInput()) return;
       var now = performance.now();
       if (now - lastSparkAt < 250) return;
       lastSparkAt = now;
@@ -266,18 +319,51 @@
       }
     }
 
-    window.addEventListener("pointerdown", function (ev) {
-      if (ev.pointerType !== "touch") lastPointerDownAt = performance.now();
-    }, { passive: true });
-    window.addEventListener("pointermove", function (ev) {
-      if (ev.pointerType === "touch") return;
+    function handleMouseInput(ev) {
+      if (!finePointerDetected) {
+        finePointerDetected = true;
+        applyFx();
+      }
       moveWandTo(ev.clientX, ev.clientY);
       pending = ev;
       if (!busy) { busy = true; requestAnimationFrame(renderPointer); }
+    }
+
+    window.addEventListener("touchstart", function () {
+      lastTouchInputAt = performance.now();
+      resetCursorState();
+    }, { passive: true });
+    window.addEventListener("pointerdown", function (ev) {
+      if (ev.pointerType === "touch") {
+        lastTouchInputAt = performance.now();
+        resetCursorState();
+        return;
+      }
+      lastPointerDownAt = performance.now();
+      if (!finePointerDetected) {
+        finePointerDetected = true;
+        applyFx();
+      }
+    }, { passive: true });
+    window.addEventListener("pointermove", function (ev) {
+      if (ev.pointerType === "touch") {
+        lastTouchInputAt = performance.now();
+        resetCursorState();
+        return;
+      }
+      lastPointerMoveAt = performance.now();
+      handleMouseInput(ev);
+    }, { passive: true });
+    window.addEventListener("mousemove", function (ev) {
+      var now = performance.now();
+      if (now - lastPointerMoveAt < 80 || now - lastTouchInputAt < 750) return;
+      handleMouseInput(ev);
     }, { passive: true });
     document.documentElement.addEventListener("mouseleave", resetCursorState);
     window.addEventListener("blur", resetCursorState);
-    window.addEventListener("pageshow", resetCursorState);
+    window.addEventListener("pageshow", function (ev) {
+      if (ev && ev.persisted) resetCursorState();
+    });
     document.addEventListener("visibilitychange", function () {
       marks.splice(0).forEach(function (m) { m.remove(); });
       if (document.hidden) resetCursorState();
@@ -288,6 +374,7 @@
         suppressNextClickSpark = false;
         return;
       }
+      if (performance.now() - lastTouchInputAt < 750) return;
       if (ev.detail === 0 && ev.clientX === 0 && ev.clientY === 0) return;
       var t = ev.target && ev.target.nodeType === 3 ? ev.target.parentElement : ev.target;
       var inQuill = !!(quillAssetReady && t && t.closest && t.closest(QUILL_ZONE_SEL));
@@ -295,9 +382,9 @@
     });
     document.addEventListener("focusin", function (ev) {
       var t = ev.target;
-      if (!quillAssetReady || !t || !t.closest) return;
+      if (!quillAssetReady || !t || !t.closest || !detectFineInput()) return;
       if (!t.closest(QUILL_ZONE_SEL) || !t.closest(WRITING_SEL)) return;
-      if (wand) wand.classList.add("is-writing");
+      if (wand && !reduced) wand.classList.add("is-writing");
       var fromPointer = (performance.now() - lastPointerDownAt < 180) && wandX !== null && wandY !== null;
       if (fromPointer) {
         emitCursorSparkles(wandX, wandY, true);
@@ -318,7 +405,7 @@
     function renderPointer() {
       busy = false;
       var ev = pending;
-      if (!ev || !wand) return;
+      if (!ev || !wand || !fxOn || !detectFineInput() || !wandAssetReady) return;
       var t = ev.target && ev.target.nodeType === 3 ? ev.target.parentElement : ev.target;
       var inQuill = !!(quillAssetReady && t && t.closest && t.closest(QUILL_ZONE_SEL));
       var overField = !!(t && t.closest && t.closest(NATIVE_SEL));
@@ -326,18 +413,19 @@
 
       document.body.classList.toggle("quill-active", inQuill);
       wand.classList.toggle("is-quill", inQuill);
-      if (wandLight) wandLight.classList.toggle("is-quill", inQuill);
+      if (wandLight && !reduced) wandLight.classList.toggle("is-quill", inQuill);
       if (inQuill) {
         wand.classList.remove("is-native");
-        wand.classList.toggle("is-writing", !!(t && t.closest && t.closest(WRITING_SEL)));
-        wand.classList.toggle("hot", overHot);
-        if (wandLight) wandLight.classList.toggle("is-hot", overHot);
+        wand.classList.toggle("is-writing", !reduced && !!(t && t.closest && t.closest(WRITING_SEL)));
+        wand.classList.toggle("hot", !reduced && overHot);
+        if (wandLight && !reduced) wandLight.classList.toggle("is-hot", overHot);
       } else {
         wand.classList.remove("is-writing");
         wand.classList.toggle("is-native", overField);
-        wand.classList.toggle("hot", !overField && overHot);
-        if (wandLight) wandLight.classList.toggle("is-hot", !overField && overHot);
+        wand.classList.toggle("hot", !reduced && !overField && overHot);
+        if (wandLight && !reduced) wandLight.classList.toggle("is-hot", !overField && overHot);
       }
+      syncCursorClasses();
 
       if (!document.body.classList.contains("magic") || !wandAssetReady) { lx = null; return; }
       if (lx === null) { lx = ev.clientX; ly = ev.clientY; return; }
@@ -1683,6 +1771,8 @@
       { sel: '[data-page="about"] .hero-section .eyebrow', delayBase: 40 },
       { sel: '[data-page="about"] .hero-section .hero-tagline', delayBase: 220 },
       { sel: '[data-page="about"] #contact-h', surface: "parchment", flourish: true, left: true },
+      { sel: '[data-page="legends"] .hero-section .eyebrow', delayBase: 40 },
+      { sel: '[data-page="legends"] h1.hero-title', flourish: true, delayBase: 140 },
       { sel: '[data-page="privacy"] .hero-section .eyebrow', delayBase: 40 },
       { sel: '[data-page="privacy"] h1.hero-title', flourish: true, delayBase: 180 },
       { sel: '.sec-title', flourish: true }
@@ -2914,5 +3004,618 @@
 
     resizeFog();
     syncFog();
+  })();
+
+  /* ---------- 23. Hall of Legends: Continuous Enchanted Moving Portrait Archive ---------- */
+  (function initHallOfLegends() {
+    if (page !== "legends") return;
+    var gallery = $("#legends-gallery");
+    if (!gallery) return;
+
+    var catNav = $("#legends-cat-nav");
+    var motionToggle = $("#legends-motion-toggle");
+    var data = C.HALL_OF_LEGENDS || {};
+    var categories = (data.categories || [])
+      .filter(function (cat) { return cat && cat.visible !== false; })
+      .slice()
+      .sort(function (a, b) { return (Number(a.order) || 999) - (Number(b.order) || 999); });
+
+    var entries = (data.entries || [])
+      .filter(function (e) { return e && e.visible !== false; })
+      .slice()
+      .sort(function (a, b) { return (Number(a.order) || 999) - (Number(b.order) || 999); });
+
+    var cards = [];
+    var rails = [];
+    var cardCounter = 0;
+    var globalPaused = false;
+    var rafId = null;
+    var lastFrameTs = 0;
+    var lastKeyInputAt = 0;
+    var lastPointerInputAt = 0;
+
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Tab" || ev.key === "ArrowLeft" || ev.key === "ArrowRight" || ev.key === "Enter" || ev.key === " ") {
+        lastKeyInputAt = Date.now();
+      }
+    }, true);
+    document.addEventListener("pointerdown", function () {
+      lastPointerInputAt = Date.now();
+    }, { passive: true, capture: true });
+
+    function isSafeUrl(url) {
+      if (!url || typeof url !== "string") return false;
+      var trimmed = url.trim();
+      if (!trimmed) return false;
+      if (/^(javascript|data|vbscript):/i.test(trimmed)) return false;
+      return true;
+    }
+
+    function pauseCardVideo(card) {
+      if (!card) return;
+      card.classList.remove("has-video-playing");
+      var vid = card._video;
+      if (vid) {
+        try { vid.pause(); } catch (e) {}
+        try { if (vid.currentTime > 0) vid.currentTime = 0; } catch (e) {}
+      }
+    }
+
+    function pauseAllExcept(activeCard) {
+      cards.forEach(function (c) {
+        if (c !== activeCard) {
+          pauseCardVideo(c);
+          if (c._trigger && c._trigger.getAttribute("aria-expanded") === "true" && c.classList.contains("is-active")) {
+            c.classList.remove("is-active");
+            c._trigger.setAttribute("aria-expanded", "false");
+            c.style.setProperty("--rx", "0deg");
+            c.style.setProperty("--ry", "0deg");
+          }
+        }
+      });
+    }
+
+    function activateCard(card, playVideo) {
+      if (!card) return;
+      pauseAllExcept(card);
+      card.classList.add("is-active");
+      if (card._trigger) card._trigger.setAttribute("aria-expanded", "true");
+
+      var vid = card._video;
+      if (vid && playVideo && fxOn && !reduced && !card._videoFailed) {
+        if (!vid.getAttribute("src") && vid.dataset.src) {
+          vid.setAttribute("src", vid.dataset.src);
+          if (typeof vid.load === "function") {
+            try { vid.load(); } catch (e) {}
+          }
+        }
+        try {
+          var p = vid.play();
+          if (p && typeof p.then === "function") {
+            p.then(function () {
+              if (card.classList.contains("is-active") && fxOn && !reduced && !card._videoFailed) {
+                card.classList.add("has-video-playing");
+              }
+            }).catch(function () {});
+          } else {
+            card.classList.add("has-video-playing");
+          }
+        } catch (e) {}
+      }
+    }
+
+    function deactivateCard(card) {
+      if (!card) return;
+      card.classList.remove("is-active");
+      if (card._trigger) card._trigger.setAttribute("aria-expanded", "false");
+      card.style.setProperty("--rx", "0deg");
+      card.style.setProperty("--ry", "0deg");
+      pauseCardVideo(card);
+    }
+
+    function buildPortraitCard(entry, slotIndex, opts) {
+      var isClone = !!(opts && opts.isClone);
+      var mode = entry.mode === "emblem" ? "emblem" : "portrait";
+      var bioId = "";
+      if (!isClone) {
+        cardCounter++;
+        bioId = "legend-bio-" + cardCounter;
+      }
+
+      var floatWrap = document.createElement("div");
+      floatWrap.className = "legend-float-wrap";
+      floatWrap.style.setProperty("--float-delay", (-(slotIndex * 0.78) % 6).toFixed(2) + "s");
+      floatWrap.style.setProperty("--float-dur", (4.9 + (slotIndex % 3) * 0.7).toFixed(2) + "s");
+
+      var card = document.createElement("article");
+      card.className = "legend-card";
+      card.setAttribute("data-mode", mode);
+      if (entry.id) card.setAttribute("data-entry-id", String(entry.id));
+      if (entry.placeholder) card.classList.add("is-placeholder");
+      if (entry.video) card.classList.add("has-living-asset");
+      if (isClone) {
+        card.classList.add("is-loop-clone");
+        card.setAttribute("aria-hidden", "true");
+      }
+
+      var fig = document.createElement("figure");
+      fig.className = "legend-figure";
+
+      var trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "legend-trigger";
+      trigger.setAttribute("aria-expanded", "false");
+      if (!isClone && bioId) {
+        trigger.setAttribute("aria-controls", bioId);
+      } else {
+        trigger.setAttribute("tabindex", "-1");
+      }
+
+      var frame = document.createElement("div");
+      frame.className = "legend-frame";
+
+      ["tl", "tr", "bl", "br"].forEach(function (pos) {
+        var corner = document.createElement("span");
+        corner.className = "legend-corner corner-" + pos;
+        corner.setAttribute("aria-hidden", "true");
+        frame.appendChild(corner);
+      });
+      for (var m = 1; m <= 4; m++) {
+        var mote = document.createElement("span");
+        mote.className = "legend-mote mote-" + m;
+        mote.setAttribute("aria-hidden", "true");
+        frame.appendChild(mote);
+      }
+
+      var aura = document.createElement("span");
+      aura.className = "legend-aura";
+      aura.setAttribute("aria-hidden", "true");
+      frame.appendChild(aura);
+
+      var aperture = document.createElement("div");
+      aperture.className = "legend-aperture";
+
+      function showSvgFallback() {
+        aperture.querySelectorAll("img").forEach(function (n) { n.remove(); });
+        var fallback = document.createElement("div");
+        fallback.className = "legend-fallback-art";
+        if (window.hwArt && typeof window.hwArt.portraitSilhouette === "function" && mode !== "emblem") {
+          fallback.innerHTML = window.hwArt.portraitSilhouette();
+        } else {
+          fallback.innerHTML = typeof window.hwIco === "function" ? window.hwIco(mode === "emblem" ? "shield" : "cap", "ico-gold") : "";
+        }
+        aperture.insertBefore(fallback, aperture.firstChild);
+      }
+
+      if (entry.image) {
+        var img = document.createElement("img");
+        img.className = "legend-photo";
+        img.src = entry.image;
+        img.alt = isClone ? "" : (entry.name ? entry.name + " — " + (entry.designation || "Hall of Legends") : "");
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.addEventListener("error", showSvgFallback);
+        aperture.appendChild(img);
+      } else {
+        showSvgFallback();
+      }
+
+      if (entry.video && typeof entry.video === "string" && entry.video.trim()) {
+        var vid = document.createElement("video");
+        vid.className = "legend-video";
+        vid.dataset.src = entry.video.trim();
+        vid.muted = true;
+        vid.defaultMuted = true;
+        vid.loop = true;
+        vid.playsInline = true;
+        vid.setAttribute("muted", "");
+        vid.setAttribute("playsinline", "");
+        vid.setAttribute("preload", "none");
+        vid.setAttribute("aria-hidden", "true");
+        vid.addEventListener("error", function () {
+          card._videoFailed = true;
+          card.classList.remove("has-video-playing");
+        });
+        aperture.appendChild(vid);
+        card._video = vid;
+      }
+
+      var glass = document.createElement("span");
+      glass.className = "legend-glass";
+      glass.setAttribute("aria-hidden", "true");
+      aperture.appendChild(glass);
+
+      frame.appendChild(aperture);
+
+      var plaque = document.createElement("div");
+      plaque.className = "legend-plaque";
+      var nameEl = document.createElement(isClone ? "div" : "h3");
+      nameEl.className = "legend-name";
+      if (isClone) nameEl.setAttribute("role", "presentation");
+      nameEl.textContent = entry.name || "Name Pending";
+      var roleEl = document.createElement("p");
+      roleEl.className = "legend-role";
+      roleEl.textContent = entry.designation || "Role Pending";
+      plaque.append(nameEl, roleEl);
+
+      trigger.append(frame, plaque);
+
+      var bio = document.createElement("figcaption");
+      if (bioId) bio.id = bioId;
+      bio.className = "legend-bio";
+
+      var metaTags = document.createElement("div");
+      metaTags.className = "legend-meta-row";
+      if (entry.organization) {
+        var orgEl = document.createElement("span");
+        orgEl.className = "legend-org";
+        orgEl.textContent = entry.organization;
+        metaTags.appendChild(orgEl);
+      }
+      if (entry.video) {
+        var liveBadge = document.createElement("span");
+        liveBadge.className = "legend-tag is-living";
+        liveBadge.textContent = "Living Portrait";
+        metaTags.appendChild(liveBadge);
+      } else if (mode === "emblem") {
+        var embBadge = document.createElement("span");
+        embBadge.className = "legend-tag";
+        embBadge.textContent = "Patron Emblem";
+        metaTags.appendChild(embBadge);
+      }
+      if (entry.placeholder) {
+        var phBadge = document.createElement("span");
+        phBadge.className = "legend-tag is-placeholder-tag";
+        phBadge.textContent = "Placeholder";
+        metaTags.appendChild(phBadge);
+      }
+      if (metaTags.children.length) bio.appendChild(metaTags);
+
+      if (entry.description) {
+        var descEl = document.createElement("p");
+        descEl.className = "legend-desc";
+        descEl.textContent = entry.description;
+        bio.appendChild(descEl);
+      }
+
+      if (isSafeUrl(entry.profileUrl)) {
+        var linkEl = document.createElement("a");
+        linkEl.className = "legend-link";
+        linkEl.href = entry.profileUrl.trim();
+        linkEl.textContent = mode === "emblem" ? "Partner Details →" : "Official Profile →";
+        if (isClone) linkEl.setAttribute("tabindex", "-1");
+        if (/^https?:\/\//i.test(linkEl.href)) {
+          linkEl.target = "_blank";
+          linkEl.rel = "noopener noreferrer";
+        }
+        bio.appendChild(linkEl);
+      }
+
+      fig.append(trigger, bio);
+      card.appendChild(fig);
+      card._trigger = trigger;
+
+      var lastTouchAt = 0;
+      trigger.addEventListener("pointerdown", function (ev) {
+        if (ev.pointerType === "touch") lastTouchAt = Date.now();
+      }, { passive: true });
+
+      card.addEventListener("pointerenter", function (ev) {
+        if (ev.pointerType === "touch") return;
+        activateCard(card, true);
+      });
+      card.addEventListener("pointermove", function (ev) {
+        if (ev.pointerType === "touch" || !fxOn || reduced) return;
+        var rect = card.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        var nx = (ev.clientX - rect.left) / rect.width - 0.5;
+        var ny = (ev.clientY - rect.top) / rect.height - 0.5;
+        card.style.setProperty("--rx", (-ny * 6.5).toFixed(2) + "deg");
+        card.style.setProperty("--ry", (nx * 7.5).toFixed(2) + "deg");
+        card.style.setProperty("--lx", ((nx + 0.5) * 100).toFixed(1) + "%");
+        card.style.setProperty("--ly", ((ny + 0.5) * 100).toFixed(1) + "%");
+      });
+      card.addEventListener("pointerleave", function (ev) {
+        if (ev.pointerType === "touch") return;
+        deactivateCard(card);
+      });
+
+      trigger.addEventListener("click", function (ev) {
+        var isTouchOrKey = !detectFineInput() || ev.detail === 0 || (Date.now() - lastTouchAt < 700);
+        if (!isTouchOrKey) return;
+        if (card.classList.contains("is-active")) deactivateCard(card);
+        else activateCard(card, true);
+      });
+
+      card.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && card.classList.contains("is-active")) {
+          ev.stopPropagation();
+          deactivateCard(card);
+          trigger.focus();
+        }
+      });
+
+      cards.push(card);
+      floatWrap.appendChild(card);
+      return floatWrap;
+    }
+
+    function applyRailTransform(rail) {
+      if (!rail || !rail.track) return;
+      if (reduced || !fxOn || !rail.cycleWidth) {
+        rail.track.style.transform = "";
+        return;
+      }
+      var offset = rail.offset % rail.cycleWidth;
+      if (offset < 0) offset += rail.cycleWidth;
+      rail.offset = offset;
+      var tx = rail.direction === "ltr" ? (-rail.cycleWidth + offset) : (-offset);
+      rail.track.style.transform = "translate3d(" + tx.toFixed(2) + "px, 0, 0)";
+    }
+
+    function layoutRail(rail) {
+      if (!rail || !rail.stage || !rail.track || !rail.primaryGroup) return;
+      var stageW = rail.stage.clientWidth || window.innerWidth || 1200;
+      var gapPx = rail.gap;
+      var firstCard = rail.primaryGroup.querySelector(".legend-float-wrap");
+      var cardW = (firstCard && firstCard.offsetWidth) || rail.frameWidth;
+      var groupW = rail.primaryGroup.offsetWidth;
+      var cycleWidth = groupW > 0 ? (groupW + gapPx) : (rail.entries.length * (cardW + gapPx));
+      if (cycleWidth <= 0) cycleWidth = rail.entries.length * (rail.frameWidth + gapPx);
+      rail.cycleWidth = cycleWidth;
+
+      var isStaticMode = reduced || !fxOn;
+      var neededClones = isStaticMode ? 0 : Math.min(12, Math.max(1, Math.ceil((stageW + cycleWidth) / cycleWidth)));
+
+      while (rail.clones.length > neededClones) {
+        var dropped = rail.clones.pop();
+        if (dropped && dropped.parentNode) dropped.parentNode.removeChild(dropped);
+      }
+      while (rail.clones.length < neededClones) {
+        var cloneGroup = document.createElement("div");
+        cloneGroup.className = "legend-loop-group legend-loop-clone";
+        cloneGroup.setAttribute("aria-hidden", "true");
+        rail.entries.forEach(function (entry, idx) {
+          cloneGroup.appendChild(buildPortraitCard(entry, idx, { isClone: true }));
+        });
+        rail.track.appendChild(cloneGroup);
+        rail.clones.push(cloneGroup);
+      }
+
+      if (rail.offset >= rail.cycleWidth) rail.offset = rail.offset % rail.cycleWidth;
+      applyRailTransform(rail);
+    }
+
+    function syncStaticAndMotionState() {
+      var isStatic = reduced || !fxOn;
+      gallery.classList.toggle("is-static", isStatic);
+      gallery.classList.toggle("is-gallery-paused", globalPaused || isStatic);
+      if (motionToggle) {
+        motionToggle.hidden = isStatic;
+        motionToggle.setAttribute("aria-pressed", String(globalPaused));
+        motionToggle.textContent = globalPaused ? "Resume Portraits" : "Pause Portraits";
+        motionToggle.setAttribute("aria-label", globalPaused ? "Resume moving portrait galleries" : "Pause moving portrait galleries");
+      }
+      rails.forEach(layoutRail);
+      updateLoopRunner();
+    }
+
+    function tickRails(ts) {
+      rafId = null;
+      if (reduced || !fxOn || globalPaused || document.hidden) {
+        lastFrameTs = 0;
+        return;
+      }
+      if (!lastFrameTs) lastFrameTs = ts;
+      var dt = Math.min(0.05, Math.max(0, (ts - lastFrameTs) / 1000));
+      lastFrameTs = ts;
+
+      var anyRunning = false;
+      for (var i = 0; i < rails.length; i++) {
+        var rail = rails[i];
+        if (!rail.inView || rail.focusPaused || !rail.cycleWidth) continue;
+        anyRunning = true;
+        rail.offset = (rail.offset + rail.speed * dt) % rail.cycleWidth;
+        applyRailTransform(rail);
+      }
+
+      if (anyRunning) {
+        rafId = requestAnimationFrame(tickRails);
+      } else {
+        lastFrameTs = 0;
+      }
+    }
+
+    function updateLoopRunner() {
+      var shouldRun = !reduced && fxOn && !globalPaused && !document.hidden &&
+        rails.some(function (r) { return r.inView && !r.focusPaused; });
+      if (shouldRun && !rafId) {
+        lastFrameTs = 0;
+        rafId = requestAnimationFrame(tickRails);
+      } else if (!shouldRun && rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+        lastFrameTs = 0;
+      }
+    }
+
+    categories.forEach(function (cat, catIndex) {
+      var catEntries = entries.filter(function (e) { return e && e.category === cat.id; });
+      if (!catEntries.length) return;
+
+      var direction = cat.direction === "ltr" ? "ltr" : "rtl";
+      var speed = Math.max(8, Math.min(140, Number(cat.speed) || 32));
+      var frameWidth = Math.max(168, Math.min(340, Number(cat.frameWidth) || (cat.id === "patrons" ? 238 : 228)));
+      var gap = Math.max(12, Math.min(48, Number(cat.gap) || 22));
+      var floatAmp = Math.max(0, Math.min(12, cat.floatIntensity === undefined ? 5 : Number(cat.floatIntensity)));
+      var hoverGlow = Math.max(0.4, Math.min(1.6, cat.hoverGlow === undefined ? 1 : Number(cat.hoverGlow)));
+
+      if (catNav) {
+        var pill = document.createElement("a");
+        pill.className = "legends-pill";
+        pill.href = "#cat-" + cat.id;
+        pill.textContent = cat.title;
+        catNav.appendChild(pill);
+      }
+
+      var sec = document.createElement("section");
+      sec.className = "legends-section";
+      sec.id = "cat-" + cat.id;
+      sec.setAttribute("aria-labelledby", "cat-h-" + cat.id);
+
+      var head = document.createElement("div");
+      head.className = "sec-head";
+      var row = document.createElement("div");
+      row.className = "sec-head-row";
+      var d1 = document.createElement("span");
+      d1.className = "sec-diamond";
+      d1.setAttribute("aria-hidden", "true");
+      d1.textContent = "✦";
+      var h2 = document.createElement("h2");
+      h2.id = "cat-h-" + cat.id;
+      h2.className = "sec-title";
+      h2.textContent = cat.title;
+      var d2 = document.createElement("span");
+      d2.className = "sec-diamond";
+      d2.setAttribute("aria-hidden", "true");
+      d2.textContent = "✦";
+      row.append(d1, h2, d2);
+      head.appendChild(row);
+      if (cat.subtitle) {
+        var sub = document.createElement("p");
+        sub.className = "sec-sub";
+        sub.textContent = cat.subtitle;
+        head.appendChild(sub);
+      }
+
+      var stage = document.createElement("div");
+      stage.className = "legends-stage";
+      stage.setAttribute("data-category", cat.id);
+      stage.setAttribute("data-direction", direction);
+      stage.style.setProperty("--card-w", frameWidth + "px");
+      stage.style.setProperty("--rail-gap", gap + "px");
+      stage.style.setProperty("--float-amp", floatAmp + "px");
+      stage.style.setProperty("--hover-glow", String(hoverGlow));
+
+      var track = document.createElement("div");
+      track.className = "legends-rail-track";
+
+      var primaryGroup = document.createElement("div");
+      primaryGroup.className = "legend-loop-group legend-loop-primary";
+      catEntries.forEach(function (entry, idx) {
+        primaryGroup.appendChild(buildPortraitCard(entry, idx, { isClone: false }));
+      });
+
+      track.appendChild(primaryGroup);
+      stage.appendChild(track);
+      sec.append(head, stage);
+      gallery.appendChild(sec);
+
+      var rail = {
+        id: cat.id,
+        index: catIndex,
+        entries: catEntries,
+        direction: direction,
+        speed: speed,
+        frameWidth: frameWidth,
+        gap: gap,
+        stage: stage,
+        track: track,
+        primaryGroup: primaryGroup,
+        clones: [],
+        cycleWidth: 0,
+        offset: 0,
+        inView: true,
+        focusPaused: false
+      };
+
+      stage.addEventListener("focusin", function (ev) {
+        var target = ev.target;
+        var isKeyFocus = false;
+        if (target && target.matches) {
+          try { isKeyFocus = target.matches(":focus-visible"); } catch (e) {}
+        }
+        if (!isKeyFocus) {
+          isKeyFocus = Date.now() - lastKeyInputAt < 650 && Date.now() - lastPointerInputAt > 250;
+        }
+        if (isKeyFocus) {
+          rail.focusPaused = true;
+          stage.classList.add("is-focus-paused");
+          updateLoopRunner();
+        }
+      });
+
+      stage.addEventListener("focusout", function () {
+        requestAnimationFrame(function () {
+          if (!stage.contains(document.activeElement)) {
+            rail.focusPaused = false;
+            stage.classList.remove("is-focus-paused");
+            updateLoopRunner();
+          }
+        });
+      });
+
+      rails.push(rail);
+    });
+
+    if (motionToggle) {
+      motionToggle.addEventListener("click", function () {
+        globalPaused = !globalPaused;
+        syncStaticAndMotionState();
+      });
+    }
+
+    if ("IntersectionObserver" in window && rails.length) {
+      var railObserver = new IntersectionObserver(function (obsEntries) {
+        obsEntries.forEach(function (entry) {
+          var targetRail = rails.find(function (r) { return r.stage === entry.target; });
+          if (!targetRail) return;
+          targetRail.inView = entry.isIntersecting;
+          targetRail.stage.classList.toggle("is-offscreen", !entry.isIntersecting);
+        });
+        updateLoopRunner();
+      }, { rootMargin: "140px 0px" });
+      rails.forEach(function (r) { railObserver.observe(r.stage); });
+    }
+
+    var resizeTimer = null;
+    function scheduleRelayout() {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () {
+        rails.forEach(layoutRail);
+        updateLoopRunner();
+      }, 120);
+    }
+    window.addEventListener("resize", scheduleRelayout, { passive: true });
+    if ("ResizeObserver" in window) {
+      var ro = new ResizeObserver(scheduleRelayout);
+      ro.observe(gallery);
+    }
+
+    syncStaticAndMotionState();
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) pauseAllExcept(null);
+      updateLoopRunner();
+    });
+    window.addEventListener("pagehide", function () {
+      pauseAllExcept(null);
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    });
+    fxCallbacks.push(function (enabled) {
+      if (!enabled) {
+        cards.forEach(function (c) {
+          pauseCardVideo(c);
+          c.style.setProperty("--rx", "0deg");
+          c.style.setProperty("--ry", "0deg");
+        });
+      }
+      syncStaticAndMotionState();
+    });
+    if (typeof addMediaListener === "function") {
+      addMediaListener(motionPreference, function () {
+        syncStaticAndMotionState();
+      });
+    }
   })();
 })();
